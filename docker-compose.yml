@@ -1,0 +1,44 @@
+name: billing
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: "${POSTGRES_DB}", POSTGRES_USER: "${POSTGRES_USER}", POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL","pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"], interval: 5s, retries: 20 }
+    networks: [backend]
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD","redis-cli","ping"], interval: 5s, retries: 20 }
+    networks: [backend]
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment: { RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER}", RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD}" }
+    ports: ["15672:15672"]
+    healthcheck: { test: ["CMD","rabbitmq-diagnostics","-q","ping"], interval: 10s, retries: 20 }
+    networks: [backend]
+  backend:
+    build: ./backend
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      ConnectionStrings__Default: Host=postgres;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Redis__Host: redis
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Jwt__Secret: ${JWT_SECRET}
+      Cors__AllowedOrigins: ${CORS_ALLOWED_ORIGINS}
+      Billing__DefaultCurrency: ${DEFAULT_CURRENCY}
+    ports: ["5001:5001"]
+    healthcheck: { test: ["CMD","wget","-qO-","http://localhost:5001/health/ready"], interval: 10s, retries: 30 }
+    networks: [backend, frontend]
+  frontend:
+    build: ./frontend
+    depends_on: { backend: { condition: service_healthy } }
+    environment: { NUXT_PUBLIC_API_BASE: "http://localhost:5001/api/v1" }
+    ports: ["3000:3000"]
+    networks: [frontend]
+volumes: { pgdata: {} }
+networks: { backend: {}, frontend: {} }
